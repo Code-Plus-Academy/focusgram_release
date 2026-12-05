@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "contentLastModified": "2026-12-05",
+  "app": {
+    "name": "FocusGram",
+    "packageId": "in.codeplusacademy.focusgram",
+    "platform": "Android",
+    "publisher": "Code Plus Academy",
+    "websiteUrl": "https://www.codeplusacademy.in",
+    "storeUrl": "https://indusapp.store/0ae2to7v",
+    "directApkEnabled": false
+  },
+  "releases": []
+}
