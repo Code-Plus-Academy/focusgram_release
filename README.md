@@ -1,18 +1,28 @@
 # FocusGram Release Center
 
-This repository owns the official Android release portal and release publication workflow for FocusGram.
+Official Android releases for FocusGram, published by Code Plus Academy.
 
-## What lives here
+**This repository is intended to be public.** Users can browse the release portal and download APKs from version-specific GitHub Releases.
 
-- `release-site/` — static, multi-page release website with SEO metadata, sitemap and version-specific pages.
-- `release-site/data/releases.json` — validated catalogue of public APK releases. It intentionally starts empty.
-- `workers/apk-downloads/` — Cloudflare Worker that serves immutable versioned APK objects from the private R2 bucket and applies download security/crawler headers.
-- `.github/workflows/` — release portal CI, optional Cloudflare deployment and verified Android release staging.
-- `docs/RELEASE_OPERATIONS.md` — configuration, publishing, verification, SEO and rollback procedures.
+## Download FocusGram
 
-## Quick start
+- Release portal: https://code-plus-academy.github.io/focusgram_release/
+- All GitHub Releases: https://github.com/Code-Plus-Academy/focusgram_release/releases
+- Android app page: https://code-plus-academy.github.io/focusgram_release/android/
+- Version history: https://code-plus-academy.github.io/focusgram_release/android/releases/
 
-Requirements: Node.js 22 or later.
+Each Android version uses a separate tag (`android-vMAJOR.MINOR.PATCH`) and attaches its APK as a release asset named `focusgram-MAJOR.MINOR.PATCH.apk`. APKs are not committed to the Git repository. The site displays only versions whose package, version, production signing certificate and SHA-256 metadata have passed the release workflow.
+
+## Repository structure
+
+- `release-site/` — static, SEO-ready HTML release portal and version pages.
+- `release-site/data/releases.json` — verified public release catalogue.
+- `.github/workflows/` — portal CI, GitHub Pages deployment and draft-release verification/publication.
+- `docs/RELEASE_OPERATIONS.md` — release publishing, verification and SEO operations.
+
+## Local development
+
+Requirements: Node.js 22+.
 
 ```bash
 cd release-site
@@ -21,12 +31,10 @@ npm run check
 npm run build
 ```
 
-The default build is `noindex` until a real public canonical host is configured. Set `SITE_URL` to the approved HTTPS release hostname and `SEO_INDEXING_ENABLED=true` only for production after DNS, TLS and canonical redirects are checked.
+The GitHub Pages project URL is used by default in the deploy workflow. Set the repository variable `SITE_URL` only when configuring a custom canonical domain.
 
 ## Release safety
 
-The repository is private. It is not the public binary download host. Public APKs are served from `cdn.codeplusacademy.in` through the Worker and private R2 binding. A release must pass package/version/signature/certificate/checksum verification before metadata can activate a public APK link. A maintainer must review and merge the generated catalogue PR before the version page is published.
+Create a **draft** GitHub Release with one APK asset, then manually run `Verify and publish Android GitHub Release`. The workflow verifies the APK before publishing the GitHub Release, attaches checksum and signing-certificate files, and opens a catalogue PR. Merge the catalogue PR to publish its version page to GitHub Pages.
 
-The current PhonePe Appstore listing remains the known install route. No direct APK is currently registered or published by this repository.
-
-See [Release Operations](docs/RELEASE_OPERATIONS.md) before configuring deployment or publishing an APK.
+Never publish test builds, debug-signed APKs, fabricated metadata or unverified binaries. Never commit APK files into the Git tree.
