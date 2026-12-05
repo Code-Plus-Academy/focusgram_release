@@ -18,6 +18,10 @@ const latest = releases[0] || null;
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
+if (siteUrl) {
+  const parsedSiteUrl = new URL(siteUrl);
+  assert(parsedSiteUrl.protocol === 'https:' && parsedSiteUrl.origin === siteUrl, 'SITE_URL must be an HTTPS origin without a path, query or fragment');
+}
 function escapeHtml(value = '') {
   return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 }
@@ -28,6 +32,7 @@ function safeUrl(value, label) {
 }
 function validateCatalog() {
   assert(catalog.schemaVersion === 1, 'Unsupported release catalog schemaVersion');
+  assert(/^\d{4}-\d{2}-\d{2}$/.test(catalog.contentLastModified) && !Number.isNaN(Date.parse(catalog.contentLastModified)), 'contentLastModified must be an ISO calendar date');
   assert(APP.name === 'FocusGram', 'Unexpected application name');
   assert(APP.packageId === 'in.codeplusacademy.focusgram', 'Android package ID does not match the audited application ID');
   assert(APP.platform === 'Android', 'This release portal currently supports Android only');
@@ -51,7 +56,9 @@ function validateCatalog() {
     assert(!Number.isNaN(Date.parse(release.publishedAt)), `Invalid publishedAt for ${release.version}`);
     assert(Array.isArray(release.highlights) && release.highlights.length > 0, `Release ${release.version} needs human-readable highlights`);
   }
+  assert(typeof APP.directApkEnabled === 'boolean', 'app.directApkEnabled must be a boolean');
   if (APP.directApkEnabled) assert(releases.length > 0, 'Direct APK cannot be enabled without at least one verified release');
+  if (releases.length > 0) assert(APP.directApkEnabled, 'Published releases exist but direct APK distribution is disabled');
 }
 validateCatalog();
 
@@ -104,6 +111,9 @@ function pageShell({ route, pageTitle, pageDescription, body, schema = [], noInd
   <meta property="og:image:type" content="image/webp">
   <meta property="og:image:width" content="1254">
   <meta property="og:image:height" content="1254">
+  <meta property="og:image:type" content="image/webp">
+  <meta property="og:image:width" content="1254">
+  <meta property="og:image:height" content="1254">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${escapeHtml(pageTitle)}">
   <meta name="twitter:description" content="${escapeHtml(pageDescription)}">
@@ -153,7 +163,7 @@ function releaseState() {
 }
 function distributionCard() {
   if (APP.directApkEnabled && latest) {
-    return `<article class="distribution-card distribution-primary"><div class="card-topline"><span class="eyebrow">Official direct download</span><span class="status-live-text">Verified release</span></div><h3>Download FocusGram APK</h3><p>Get the signed Android installer for version ${escapeHtml(latest.version)}. Verify the checksum and signer details before installation.</p><dl class="release-meta"><div><dt>Version</dt><dd>${escapeHtml(latest.version)}</dd></div><div><dt>File size</dt><dd>${(latest.sizeBytes / 1024 / 1024).toFixed(1)} MB</dd></div><div><dt>Package</dt><dd>${escapeHtml(APP.packageId)}</dd></div></dl><a class="button button-primary button-wide" href="${escapeHtml(latest.downloadUrl)}" rel="nofollow" download>Download APK <span aria-hidden="true">↓</span></a><a class="text-link" href="/android/releases/${encodeURIComponent(latest.version)}/">View release details and verification ↗</a></article>
+    return `<article class="distribution-card distribution-primary"><div class="card-topline"><span class="eyebrow">Official direct download</span><span class="status-live-text">Verified release</span></div><h3>Download FocusGram APK</h3><p>Get the signed Android installer for version ${escapeHtml(latest.version)}. Verify the checksum and signer details before installation.</p><dl class="release-meta"><div><dt>Version</dt><dd>${escapeHtml(latest.version)}</dd></div><div><dt>File size</dt><dd>${(latest.sizeBytes / 1024 / 1024).toFixed(1)} MB</dd></div><div><dt>Package</dt><dd>${escapeHtml(APP.packageId)}</dd></div></dl><a class="button button-primary button-wide" href="${escapeHtml(latest.downloadUrl)}" download>Download APK <span aria-hidden="true">↓</span></a><a class="text-link" href="/android/releases/${encodeURIComponent(latest.version)}/">View release details and verification ↗</a></article>
     <article class="distribution-card"><div class="card-topline"><span class="eyebrow">Store distribution</span><span class="status-neutral">Alternative channel</span></div><h3>PhonePe Appstore</h3><p>Install or update FocusGram through its current PhonePe Appstore listing.</p><a class="button button-secondary button-wide" href="${escapeHtml(APP.storeUrl)}" target="_blank" rel="noopener noreferrer">Open PhonePe listing <span aria-hidden="true">↗</span></a></article>`;
   }
   return `<article class="distribution-card distribution-primary"><div class="card-topline"><span class="eyebrow">Direct APK distribution</span>${releaseState()}</div><h3>Verified APKs are coming here</h3><p>Direct downloads will appear only after the signed APK, package identity, signing certificate and SHA-256 checksum pass release verification.</p><div class="check-list"><span>✓ Signed installer verification</span><span>✓ Version and build metadata</span><span>✓ SHA-256 checksum</span><span>✓ Release notes and security details</span></div><span class="button button-disabled button-wide" aria-disabled="true">APK download not available yet</span></article>
@@ -214,7 +224,7 @@ const supportBody = `<main id="main" class="page-main">${breadcrumb([{label:'Hom
 function releaseDetailBody(release) {
   const iso = new Date(release.publishedAt).toISOString();
   const highlights = release.highlights.map((item) => `<li>${escapeHtml(item)}</li>`).join('');
-  return `<main id="main" class="page-main">${breadcrumb([{label:'Home',href:'/'},{label:'Android app',href:'/android/'},{label:'Release notes',href:'/android/releases/'},{label:`Version ${release.version}`}])}<section class="narrow-hero"><div class="container"><p class="eyebrow">OFFICIAL ANDROID RELEASE · ${escapeHtml(release.channel || 'Stable')}</p><h1>FocusGram <span>v${escapeHtml(release.version)}</span></h1><p class="hero-lead">${escapeHtml(release.summary || `Release notes and verified installer information for FocusGram Android ${release.version}.`)}</p><p class="micro-copy">Published <time datetime="${escapeHtml(iso)}">${new Date(iso).toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric', timeZone:'UTC' })}</time></p></div></section><section class="section"><div class="container narrow-container"><div class="release-detail-card"><div class="release-detail-top"><span class="status-pill status-live"><span></span> Signature verified</span><span class="release-build">Build ${release.buildNumber}</span></div><h2>Download and verify</h2><p>Only install this file if its details match the values below.</p><dl class="verification-grid"><div><dt>App package</dt><dd>${escapeHtml(release.packageId)}</dd></div><div><dt>File</dt><dd>${escapeHtml(release.fileName)}</dd></div><div><dt>File size</dt><dd>${(release.sizeBytes / 1024 / 1024).toFixed(2)} MB</dd></div><div><dt>Minimum Android</dt><dd>${escapeHtml(release.minAndroidVersion || 'See app requirements')}</dd></div><div class="verification-wide"><dt>SHA-256</dt><dd class="hash-value"><code>${escapeHtml(release.sha256.toLowerCase())}</code><button class="copy-button" type="button" data-copy="${escapeHtml(release.sha256.toLowerCase())}">Copy</button></dd></div><div class="verification-wide"><dt>Signing certificate SHA-256</dt><dd><code>${escapeHtml(release.signingCertificateSha256.toLowerCase())}</code></dd></div></dl><a class="button button-primary button-wide" href="${escapeHtml(release.downloadUrl)}" rel="nofollow" download>Download FocusGram ${escapeHtml(release.version)} APK <span aria-hidden="true">↓</span></a><p class="micro-copy">The binary is served from the official FocusGram CDN. Verify the SHA-256 after download.</p></div><div class="release-notes"><h2>What's changed</h2><ul>${highlights}</ul>${release.notes ? `<h2>Release details</h2><p class="release-notes-text">${escapeHtml(release.notes).replace(/\r?\n/g, '<br>')}</p>` : ''}</div><div class="callout"><strong>Installation and compatibility</strong><p>Review the <a href="/android/install/">installation guide</a> and <a href="/android/security/">APK verification guidance</a> before installing.</p></div></div></section></main>`;
+  return `<main id="main" class="page-main">${breadcrumb([{label:'Home',href:'/'},{label:'Android app',href:'/android/'},{label:'Release notes',href:'/android/releases/'},{label:`Version ${release.version}`}])}<section class="narrow-hero"><div class="container"><p class="eyebrow">OFFICIAL ANDROID RELEASE · ${escapeHtml(release.channel || 'Stable')}</p><h1>FocusGram <span>v${escapeHtml(release.version)}</span></h1><p class="hero-lead">${escapeHtml(release.summary || `Release notes and verified installer information for FocusGram Android ${release.version}.`)}</p><p class="micro-copy">Published <time datetime="${escapeHtml(iso)}">${new Date(iso).toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric', timeZone:'UTC' })}</time></p></div></section><section class="section"><div class="container narrow-container"><div class="release-detail-card"><div class="release-detail-top"><span class="status-pill status-live"><span></span> Signature verified</span><span class="release-build">Build ${release.buildNumber}</span></div><h2>Download and verify</h2><p>Only install this file if its details match the values below.</p><dl class="verification-grid"><div><dt>App package</dt><dd>${escapeHtml(release.packageId)}</dd></div><div><dt>File</dt><dd>${escapeHtml(release.fileName)}</dd></div><div><dt>File size</dt><dd>${(release.sizeBytes / 1024 / 1024).toFixed(2)} MB</dd></div><div><dt>Minimum Android</dt><dd>${escapeHtml(release.minAndroidVersion || 'See app requirements')}</dd></div><div class="verification-wide"><dt>SHA-256</dt><dd class="hash-value"><code>${escapeHtml(release.sha256.toLowerCase())}</code><button class="copy-button" type="button" data-copy="${escapeHtml(release.sha256.toLowerCase())}">Copy</button></dd></div><div class="verification-wide"><dt>Signing certificate SHA-256</dt><dd><code>${escapeHtml(release.signingCertificateSha256.toLowerCase())}</code></dd></div></dl><a class="button button-primary button-wide" href="${escapeHtml(release.downloadUrl)}" download>Download FocusGram ${escapeHtml(release.version)} APK <span aria-hidden="true">↓</span></a><p class="micro-copy">The binary is served from the official FocusGram CDN. Verify the SHA-256 after download.</p></div><div class="release-notes"><h2>What's changed</h2><ul>${highlights}</ul>${release.notes ? `<h2>Release details</h2><p class="release-notes-text">${escapeHtml(release.notes).replace(/\r?\n/g, '<br>')}</p>` : ''}</div><div class="callout"><strong>Installation and compatibility</strong><p>Review the <a href="/android/install/">installation guide</a> and <a href="/android/security/">APK verification guidance</a> before installing.</p></div></div></section></main>`;
 }
 
 const pages = [
@@ -234,8 +244,8 @@ for (const release of releases) {
 if (!checkOnly) {
   await fs.rm(out, { recursive:true, force:true });
   await fs.mkdir(out, { recursive:true });
-  for (const asset of ['styles.css','script.js']) await fs.copyFile(path.join(root,'src',asset), path.join(out,'assets',asset)).catch(async () => { await fs.mkdir(path.join(out,'assets'),{recursive:true}); await fs.copyFile(path.join(root,'src',asset),path.join(out,'assets',asset)); });
   await fs.mkdir(path.join(out,'assets'),{recursive:true});
+  for (const asset of ['styles.css','script.js']) await fs.copyFile(path.join(root,'src',asset),path.join(out,'assets',asset));
   for (const asset of ['focusgram-logo.svg','favicon.svg']) await fs.copyFile(path.join(root,'src/assets',asset),path.join(out,'assets',asset));
   for (const page of pages) {
     const target = path.join(out,page.file);
