@@ -8,7 +8,9 @@
     "publisher": "Code Plus Academy",
     "websiteUrl": "https://www.codeplusacademy.in",
     "storeUrl": "https://indusapp.store/0ae2to7v",
-    "directApkEnabled": false
+    "directApkEnabled": false,
+    "repositoryUrl": "https://github.com/Code-Plus-Academy/focusgram_release",
+    "releaseTagPrefix": "android-v"
   },
   "releases": []
 }
