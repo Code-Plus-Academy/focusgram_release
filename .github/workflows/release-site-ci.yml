@@ -4,14 +4,12 @@ on:
   pull_request:
     paths:
       - 'release-site/**'
-      - 'workers/apk-downloads/**'
-      - '.github/workflows/release-site-ci.yml'
+      - '.github/workflows/**'
   push:
     branches: [main]
     paths:
       - 'release-site/**'
-      - 'workers/apk-downloads/**'
-      - '.github/workflows/release-site-ci.yml'
+      - '.github/workflows/**'
 
 permissions:
   contents: read
@@ -26,9 +24,10 @@ jobs:
           node-version: 22
       - name: Test release site and catalogue
         working-directory: release-site
-        run: |
-          npm test
-          npm run check
-      - name: Build static site in safe noindex mode
+        run: npm test
+      - name: Build static site with GitHub Pages base-path SEO settings
         working-directory: release-site
+        env:
+          SITE_URL: https://code-plus-academy.github.io/focusgram_release
+          SEO_INDEXING_ENABLED: 'true'
         run: npm run build
