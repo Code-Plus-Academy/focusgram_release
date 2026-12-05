@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "focusgram-apk-downloads",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-05",
+  "workers_dev": false,
+  "routes": [
+    {
+      "pattern": "cdn.codeplusacademy.in/apps/android/*",
+      "zone_name": "codeplusacademy.in"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FOCUSGRAM_APK_BUCKET",
+      "bucket_name": "focusgram-apk-releases"
+    }
+  ]
+}
