@@ -1,82 +1,47 @@
-name: Deploy FocusGram release portal and APK worker
+name: Deploy FocusGram release portal to GitHub Pages
 
 on:
   push:
     branches: [main]
     paths:
       - 'release-site/**'
-      - 'workers/apk-downloads/**'
       - '.github/workflows/release-site-deploy.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
 
 jobs:
-  build:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    outputs:
-      site_ready: ${{ steps.config.outputs.site_ready }}
-      worker_ready: ${{ steps.config.outputs.worker_ready }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - id: config
-        name: Detect configured deployment targets
-        env:
-          PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
-          SITE_URL: ${{ vars.SITE_URL }}
-          WORKER_ENABLED: ${{ vars.DEPLOY_APK_WORKER }}
-          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          if [[ -n "$PAGES_PROJECT" && -n "$SITE_URL" && -n "$CF_ACCOUNT" && -n "$CF_TOKEN" ]]; then echo 'site_ready=true' >> "$GITHUB_OUTPUT"; else echo 'site_ready=false' >> "$GITHUB_OUTPUT"; fi
-          if [[ "$WORKER_ENABLED" == 'true' && -n "$CF_ACCOUNT" && -n "$CF_TOKEN" ]]; then echo 'worker_ready=true' >> "$GITHUB_OUTPUT"; else echo 'worker_ready=false' >> "$GITHUB_OUTPUT"; fi
-      - name: Test portal
+      - name: Test release portal
         working-directory: release-site
         run: npm test && npm run check
-      - name: Build indexable production site
-        if: steps.config.outputs.site_ready == 'true'
+      - name: Build indexable static site for GitHub Pages
         working-directory: release-site
         env:
-          SITE_URL: ${{ vars.SITE_URL }}
+          SITE_URL: ${{ vars.SITE_URL || 'https://code-plus-academy.github.io/focusgram_release' }}
           SEO_INDEXING_ENABLED: 'true'
         run: npm run build
-      - name: Build safe noindex preview output
-        if: steps.config.outputs.site_ready != 'true'
-        working-directory: release-site
-        run: npm run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-pages-artifact@v3
         with:
-          name: focusgram-release-site
           path: release-site/dist
-          if-no-files-found: error
-
-  deploy-site:
-    needs: build
-    if: needs.build.outputs.site_ready == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: focusgram-release-site
-          path: dist
-      - uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=main
-
-  deploy-apk-worker:
-    needs: build
-    if: needs.build.outputs.worker_ready == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy --config workers/apk-downloads/wrangler.jsonc
+      - id: deployment
+        uses: actions/deploy-pages@v4
