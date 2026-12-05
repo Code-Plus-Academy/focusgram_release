@@ -8,6 +8,8 @@ const out = path.join(root, 'dist');
 const catalogPath = path.join(root, 'data/releases.json');
 const catalog = JSON.parse(await fs.readFile(catalogPath, 'utf8'));
 const siteUrl = (process.env.SITE_URL || '').trim().replace(/\/$/, '');
+const parsedSiteUrl = siteUrl ? new URL(siteUrl) : null;
+const siteBasePath = parsedSiteUrl ? parsedSiteUrl.pathname.replace(/\/$/, '') : '';
 const indexingEnabled = process.env.SEO_INDEXING_ENABLED === 'true' && Boolean(siteUrl);
 const checkOnly = process.argv.includes('--check');
 
@@ -19,8 +21,8 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 if (siteUrl) {
-  const parsedSiteUrl = new URL(siteUrl);
-  assert(parsedSiteUrl.protocol === 'https:' && parsedSiteUrl.origin === siteUrl, 'SITE_URL must be an HTTPS origin without a path, query or fragment');
+  assert(parsedSiteUrl.protocol === 'https:' && !parsedSiteUrl.search && !parsedSiteUrl.hash, 'SITE_URL must be an HTTPS URL without query or fragment');
+  assert(!siteBasePath || /^\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/.test(siteBasePath), 'SITE_URL path must be a safe static-host base path');
 }
 function escapeHtml(value = '') {
   return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -38,6 +40,9 @@ function validateCatalog() {
   assert(APP.platform === 'Android', 'This release portal currently supports Android only');
   safeUrl(APP.websiteUrl, 'app.websiteUrl');
   safeUrl(APP.storeUrl, 'app.storeUrl');
+  safeUrl(APP.repositoryUrl, 'app.repositoryUrl');
+  assert(APP.repositoryUrl === 'https://github.com/Code-Plus-Academy/focusgram_release', 'Unexpected public release repository URL');
+  assert(APP.releaseTagPrefix === 'android-v', 'Unexpected Android release tag prefix');
   const seen = new Set();
   for (const release of releases) {
     assert(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(release.version), `Invalid version: ${release.version}`);
@@ -50,9 +55,13 @@ function validateCatalog() {
     assert(release.signatureVerified === true, `Release ${release.version} has not passed signature verification`);
     assert(release.packageId === APP.packageId, `Package ID mismatch for ${release.version}`);
     assert(release.fileName === `focusgram-${release.version}.apk`, `Unexpected artifact filename for ${release.version}`);
-    const download = new URL(safeUrl(release.downloadUrl, `downloadUrl for ${release.version}`));
-    assert(download.hostname === 'cdn.codeplusacademy.in', `APK must be served from the approved CDN host (got ${download.hostname})`);
-    assert(download.pathname === `/apps/android/${release.version}/${release.fileName}`, `APK URL must use the immutable versioned path for ${release.version}`);
+    const expectedTag = `${APP.releaseTagPrefix}${release.version}`;
+    const expectedReleaseUrl = `${APP.repositoryUrl}/releases/tag/${expectedTag}`;
+    const expectedDownloadUrl = `${APP.repositoryUrl}/releases/download/${expectedTag}/${release.fileName}`;
+    assert(release.tag === expectedTag, `Release ${release.version} must use tag ${expectedTag}`);
+    assert(release.releaseUrl === expectedReleaseUrl, `Release ${release.version} must link to its official GitHub Release page`);
+    assert(release.downloadUrl === expectedDownloadUrl, `APK ${release.version} must be a GitHub Release asset URL`);
+    safeUrl(release.downloadUrl, `downloadUrl for ${release.version}`);
     assert(!Number.isNaN(Date.parse(release.publishedAt)), `Invalid publishedAt for ${release.version}`);
     assert(Array.isArray(release.highlights) && release.highlights.length > 0, `Release ${release.version} needs human-readable highlights`);
   }
@@ -66,6 +75,10 @@ const siteName = 'FocusGram Releases';
 const description = 'Official FocusGram Android downloads, verified release notes, version history, installation guidance and APK security information from Code Plus Academy.';
 const title = 'FocusGram for Android — Official Downloads & Release Notes';
 const canonical = (route) => siteUrl ? `${siteUrl}${route}` : '';
+function applySiteBasePath(html) {
+  if (!siteBasePath) return html;
+  return html.replace(/(\b(?:href|src)=["'])\/(?!\/)([^"']*)/gi, (_match, attribute, value) => `${attribute}${siteBasePath}/${value}`);
+}
 const jsonLd = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
 
 function pageShell({ route, pageTitle, pageDescription, body, schema = [], noIndex = !indexingEnabled }) {
@@ -90,7 +103,7 @@ function pageShell({ route, pageTitle, pageDescription, body, schema = [], noInd
     graph.push(...schema);
   }
   const schemaScript = graph.length ? `<script type="application/ld+json">${jsonLd({ '@context': 'https://schema.org', '@graph': graph })}</script>` : '';
-  return `<!doctype html>
+  const html = `<!doctype html>
 <html lang="en-IN">
 <head>
   <meta charset="utf-8">
@@ -131,6 +144,7 @@ function pageShell({ route, pageTitle, pageDescription, body, schema = [], noInd
   ${footer()}
 </body>
 </html>`;
+  return applySiteBasePath(html);
 }
 
 function header(route) {
@@ -215,7 +229,7 @@ const androidBody = `<main id="main" class="page-main">${breadcrumb([{label:'Hom
 <section class="section section-distribution" id="get-app"><div class="container"><div class="section-heading"><p class="eyebrow">ANDROID INSTALLATION</p><h2>Get the official app.</h2><p>Release availability is shown clearly below. We do not list test builds as public downloads.</p></div><div class="distribution-grid">${distributionCard()}</div></div></section>
 <section class="section section-releases"><div class="container"><div class="section-heading"><p class="eyebrow">RELEASE HISTORY</p><h2>Track FocusGram updates.</h2></div>${releaseList(5)}</div></section></main>`;
 
-const installBody = `<main id="main" class="page-main">${breadcrumb([{label:'Home',href:'/'},{label:'Android app',href:'/android/'},{label:'Installation guide'}])}<section class="narrow-hero"><div class="container"><p class="eyebrow">ANDROID INSTALLATION GUIDE</p><h1>Install FocusGram<br><span>with confidence.</span></h1><p class="hero-lead">Use the official PhonePe Appstore listing for the current install route. When direct APK releases are enabled, this page will include version-specific installation steps and verification details.</p></div></section><section class="section"><div class="container narrow-container"><div class="guide-step"><span>01</span><div><h2>Open the official listing</h2><p>On your Android device, open the FocusGram listing in PhonePe Appstore.</p><a class="button button-primary" href="${escapeHtml(APP.storeUrl)}" target="_blank" rel="noopener noreferrer">Open PhonePe Appstore ↗</a></div></div><div class="guide-step"><span>02</span><div><h2>Install or update the app</h2><p>Follow the install or update option presented by the store. Check that the app name and publisher match the official FocusGram listing.</p></div></div><div class="guide-step"><span>03</span><div><h2>Open FocusGram</h2><p>Launch the app and sign in using the supported account flow.</p></div></div><div class="callout"><strong>Direct APK installation</strong><p>${APP.directApkEnabled && latest ? `The verified direct APK is version ${escapeHtml(latest.version)}. Review its signature and checksum on the <a href="/android/releases/${encodeURIComponent(latest.version)}/">release details page</a> before installing.` : 'Direct APK distribution is not enabled yet. Do not use APK files from unofficial mirrors or unknown links.'}</p></div><p class="text-link-row"><a class="text-link" href="/android/security/">Read APK security and verification guidance ↗</a></p></div></section></main>`;
+const installBody = `<main id="main" class="page-main">${breadcrumb([{label:'Home',href:'/'},{label:'Android app',href:'/android/'},{label:'Installation guide'}])}<section class="narrow-hero"><div class="container"><p class="eyebrow">ANDROID INSTALLATION GUIDE</p><h1>Install FocusGram<br><span>with confidence.</span></h1><p class="hero-lead">Download a specific signed APK from its versioned GitHub Release, or use the official PhonePe Appstore listing. Check the release page for the checksum and signing-certificate details before installing.</p></div></section><section class="section"><div class="container narrow-container"><div class="guide-step"><span>01</span><div><h2>Open the official listing</h2><p>On your Android device, open the FocusGram listing in PhonePe Appstore.</p><a class="button button-primary" href="${escapeHtml(APP.storeUrl)}" target="_blank" rel="noopener noreferrer">Open PhonePe Appstore ↗</a></div></div><div class="guide-step"><span>02</span><div><h2>Install or update the app</h2><p>Follow the install or update option presented by the store. Check that the app name and publisher match the official FocusGram listing.</p></div></div><div class="guide-step"><span>03</span><div><h2>Open FocusGram</h2><p>Launch the app and sign in using the supported account flow.</p></div></div><div class="callout"><strong>Direct APK installation</strong><p>${APP.directApkEnabled && latest ? `The verified direct APK is version ${escapeHtml(latest.version)}. Review its signature and checksum on the <a href="/android/releases/${encodeURIComponent(latest.version)}/">release details page</a> before installing.` : 'Direct APK distribution is not enabled yet. Do not use APK files from unofficial mirrors or unknown links.'}</p></div><p class="text-link-row"><a class="text-link" href="/android/security/">Read APK security and verification guidance ↗</a></p></div></section></main>`;
 
 const securityBody = `<main id="main" class="page-main">${breadcrumb([{label:'Home',href:'/'},{label:'Android app',href:'/android/'},{label:'APK security'}])}<section class="narrow-hero"><div class="container"><p class="eyebrow">SAFETY & INTEGRITY</p><h1>Verify the file.<br><span>Know what you install.</span></h1><p class="hero-lead">An APK download should come with enough information to verify its origin, integrity and signing identity.</p></div></section><section class="section"><div class="container narrow-container"><div class="security-panel"><div class="security-icon">✓</div><div><h2>Only verified releases are listed</h2><p>Each public APK release must pass package ID, version, signing-certificate and SHA-256 checks before its download link is published.</p></div></div><h2 class="content-title">What to verify</h2><div class="security-list"><article><b>01</b><div><h3>Publisher and package ID</h3><p>Confirm the application package is <code>${APP.packageId}</code> and the publisher is Code Plus Academy.</p></div></article><article><b>02</b><div><h3>APK signing certificate</h3><p>Android verifies the APK signing identity. Updates must use the expected signing key; an unexpected signer is a reason to stop installation and contact support.</p></div></article><article><b>03</b><div><h3>SHA-256 checksum</h3><p>Compare the downloaded file's SHA-256 digest with the value published on its version page. A mismatch means the file is not the exact published artifact.</p></div></article><article><b>04</b><div><h3>Version and release notes</h3><p>Use the version-specific release page to check the version, build number, publication date and included changes.</p></div></article></div><div class="callout"><strong>Do not bypass Android warnings</strong><p>Never disable device security protections to install a file from an untrusted source. Prefer the PhonePe Appstore listing when a verified direct APK is not available.</p></div>${releaseList(10)}</div></section></main>`;
 
@@ -224,7 +238,7 @@ const supportBody = `<main id="main" class="page-main">${breadcrumb([{label:'Hom
 function releaseDetailBody(release) {
   const iso = new Date(release.publishedAt).toISOString();
   const highlights = release.highlights.map((item) => `<li>${escapeHtml(item)}</li>`).join('');
-  return `<main id="main" class="page-main">${breadcrumb([{label:'Home',href:'/'},{label:'Android app',href:'/android/'},{label:'Release notes',href:'/android/releases/'},{label:`Version ${release.version}`}])}<section class="narrow-hero"><div class="container"><p class="eyebrow">OFFICIAL ANDROID RELEASE · ${escapeHtml(release.channel || 'Stable')}</p><h1>FocusGram <span>v${escapeHtml(release.version)}</span></h1><p class="hero-lead">${escapeHtml(release.summary || `Release notes and verified installer information for FocusGram Android ${release.version}.`)}</p><p class="micro-copy">Published <time datetime="${escapeHtml(iso)}">${new Date(iso).toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric', timeZone:'UTC' })}</time></p></div></section><section class="section"><div class="container narrow-container"><div class="release-detail-card"><div class="release-detail-top"><span class="status-pill status-live"><span></span> Signature verified</span><span class="release-build">Build ${release.buildNumber}</span></div><h2>Download and verify</h2><p>Only install this file if its details match the values below.</p><dl class="verification-grid"><div><dt>App package</dt><dd>${escapeHtml(release.packageId)}</dd></div><div><dt>File</dt><dd>${escapeHtml(release.fileName)}</dd></div><div><dt>File size</dt><dd>${(release.sizeBytes / 1024 / 1024).toFixed(2)} MB</dd></div><div><dt>Minimum Android</dt><dd>${escapeHtml(release.minAndroidVersion || 'See app requirements')}</dd></div><div class="verification-wide"><dt>SHA-256</dt><dd class="hash-value"><code>${escapeHtml(release.sha256.toLowerCase())}</code><button class="copy-button" type="button" data-copy="${escapeHtml(release.sha256.toLowerCase())}">Copy</button></dd></div><div class="verification-wide"><dt>Signing certificate SHA-256</dt><dd><code>${escapeHtml(release.signingCertificateSha256.toLowerCase())}</code></dd></div></dl><a class="button button-primary button-wide" href="${escapeHtml(release.downloadUrl)}" download>Download FocusGram ${escapeHtml(release.version)} APK <span aria-hidden="true">↓</span></a><p class="micro-copy">The binary is served from the official FocusGram CDN. Verify the SHA-256 after download.</p></div><div class="release-notes"><h2>What's changed</h2><ul>${highlights}</ul>${release.notes ? `<h2>Release details</h2><p class="release-notes-text">${escapeHtml(release.notes).replace(/\r?\n/g, '<br>')}</p>` : ''}</div><div class="callout"><strong>Installation and compatibility</strong><p>Review the <a href="/android/install/">installation guide</a> and <a href="/android/security/">APK verification guidance</a> before installing.</p></div></div></section></main>`;
+  return `<main id="main" class="page-main">${breadcrumb([{label:'Home',href:'/'},{label:'Android app',href:'/android/'},{label:'Release notes',href:'/android/releases/'},{label:`Version ${release.version}`}])}<section class="narrow-hero"><div class="container"><p class="eyebrow">OFFICIAL ANDROID RELEASE · ${escapeHtml(release.channel || 'Stable')}</p><h1>FocusGram <span>v${escapeHtml(release.version)}</span></h1><p class="hero-lead">${escapeHtml(release.summary || `Release notes and verified installer information for FocusGram Android ${release.version}.`)}</p><p class="micro-copy">Published <time datetime="${escapeHtml(iso)}">${new Date(iso).toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric', timeZone:'UTC' })}</time></p></div></section><section class="section"><div class="container narrow-container"><div class="release-detail-card"><div class="release-detail-top"><span class="status-pill status-live"><span></span> Signature verified</span><span class="release-build">Build ${release.buildNumber}</span></div><h2>Download and verify</h2><p>Only install this file if its details match the values below.</p><dl class="verification-grid"><div><dt>App package</dt><dd>${escapeHtml(release.packageId)}</dd></div><div><dt>File</dt><dd>${escapeHtml(release.fileName)}</dd></div><div><dt>File size</dt><dd>${(release.sizeBytes / 1024 / 1024).toFixed(2)} MB</dd></div><div><dt>Minimum Android</dt><dd>${escapeHtml(release.minAndroidVersion || 'See app requirements')}</dd></div><div class="verification-wide"><dt>SHA-256</dt><dd class="hash-value"><code>${escapeHtml(release.sha256.toLowerCase())}</code><button class="copy-button" type="button" data-copy="${escapeHtml(release.sha256.toLowerCase())}">Copy</button></dd></div><div class="verification-wide"><dt>Signing certificate SHA-256</dt><dd><code>${escapeHtml(release.signingCertificateSha256.toLowerCase())}</code></dd></div></dl><a class="button button-primary button-wide" href="${escapeHtml(release.downloadUrl)}" download>Download FocusGram ${escapeHtml(release.version)} APK <span aria-hidden="true">↓</span></a><p class="micro-copy">The APK is attached to the matching public GitHub Release. Verify the SHA-256 after download.</p><a class="text-link" href="${escapeHtml(release.releaseUrl)}" target="_blank" rel="noopener noreferrer">Open GitHub release page ↗</a><a class="text-link" href="${escapeHtml(release.releaseUrl)}" target="_blank" rel="noopener noreferrer">Open GitHub release page ↗</a></div><div class="release-notes"><h2>What's changed</h2><ul>${highlights}</ul>${release.notes ? `<h2>Release details</h2><p class="release-notes-text">${escapeHtml(release.notes).replace(/\r?\n/g, '<br>')}</p>` : ''}</div><div class="callout"><strong>Installation and compatibility</strong><p>Review the <a href="/android/install/">installation guide</a> and <a href="/android/security/">APK verification guidance</a> before installing.</p></div></div></section></main>`;
 }
 
 const pages = [
@@ -238,7 +252,7 @@ const pages = [
 for (const release of releases) {
   const route = `/android/releases/${encodeURIComponent(release.version)}/`;
   const schema = [{ '@type':'SoftwareApplication', name:'FocusGram', operatingSystem:'Android', applicationCategory:'SocialNetworkingApplication', softwareVersion:release.version, identifier:APP.packageId, downloadUrl:release.downloadUrl, publisher:{ '@type':'Organization', name:APP.publisher } }];
-  pages.push({ route, file:`android/releases/${release.version}/index.html`, title:`FocusGram ${release.version} for Android — Release Notes & APK`, desc:`Download and verify FocusGram Android ${release.version}. Read the release notes, build metadata, APK size, SHA-256 checksum and signing certificate fingerprint.`, body:releaseDetailBody(release), schema });
+  pages.push({ route, file:`android/releases/${release.version}/index.html`, title:`FocusGram ${release.version} for Android — Release Notes & APK`, desc:`Download FocusGram Android ${release.version} from its official GitHub Release. Read the changelog, build metadata, APK size, SHA-256 checksum and signing certificate fingerprint.`, body:releaseDetailBody(release), schema });
 }
 
 if (!checkOnly) {
@@ -255,9 +269,9 @@ if (!checkOnly) {
   }
   const sitemap = indexingEnabled ? `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${pages.map(page=>`<url><loc>${escapeHtml(canonical(page.route))}</loc><lastmod>${escapeHtml(catalog.contentLastModified)}</lastmod></url>`).join('')}</urlset>\n` : '';
   await fs.writeFile(path.join(out,'sitemap.xml'),sitemap,'utf8');
-  const robots = indexingEnabled ? `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /files/\nSitemap: ${siteUrl}/sitemap.xml\n` : 'User-agent: *\nDisallow: /\n';
+  const robots = indexingEnabled ? `User-agent: *\nAllow: /\nSitemap: ${siteUrl}/sitemap.xml\n` : 'User-agent: *\nDisallow: /\n';
   await fs.writeFile(path.join(out,'robots.txt'),robots,'utf8');
   await fs.writeFile(path.join(out,'404.html'),pageShell({route:'/404.html',pageTitle:'Page not found — FocusGram Releases',pageDescription:'The requested FocusGram release page could not be found.',noIndex:true,body:`<main id="main" class="narrow-hero"><div class="container"><p class="eyebrow">404 · NOT FOUND</p><h1>This page isn't<br><span>in the release notes.</span></h1><p class="hero-lead">The page may have moved or the requested version may not have been published.</p><a class="button button-primary" href="/">Return to release center</a></div></main>`}), 'utf8');
-  await fs.writeFile(path.join(out,'_headers'),`/*.apk\n  X-Robots-Tag: noindex, nofollow\n  Content-Type: application/vnd.android.package-archive\n  X-Content-Type-Options: nosniff\n\n/sitemap.xml\n  Content-Type: application/xml; charset=utf-8\n\n/*.html\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n`,'utf8');
+  await fs.writeFile(path.join(out,'.nojekyll'),'','utf8');
 }
 console.log(JSON.stringify({ok:true,mode:checkOnly?'check':'build',pages:pages.length,releases:releases.length,indexingEnabled,siteUrl:siteUrl || null,output:checkOnly?null:out},null,2));
