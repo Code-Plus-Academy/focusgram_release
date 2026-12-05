@@ -1,5 +1,4 @@
 release-site/dist/
 release-site/node_modules/
-workers/apk-downloads/.wrangler/
 .DS_Store
 *.log
