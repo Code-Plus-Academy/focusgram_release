@@ -136,6 +136,9 @@ jobs:
           tr -d '\r' < "$RUNNER_TEMP/cdn-headers.txt" | grep -iq '^x-robots-tag: noindex, nofollow$'
           tr -d '\r' < "$RUNNER_TEMP/cdn-headers.txt" | grep -iq '^content-type: application/vnd.android.package-archive'
           curl --fail --location --silent --show-error "$APK_PUBLIC_URL" -o "$RUNNER_TEMP/cdn-verification.apk"
+          curl --fail --silent --show-error -H 'Range: bytes=0-127' -D "$RUNNER_TEMP/range-headers.txt" "$APK_PUBLIC_URL" -o "$RUNNER_TEMP/range-check.bin"
+          tr -d '\r' < "$RUNNER_TEMP/range-headers.txt" | grep -q '^HTTP/.* 206$'
+          test "$(stat -c '%s' "$RUNNER_TEMP/range-check.bin")" -eq 128
           CDN_SHA256=$(sha256sum "$RUNNER_TEMP/cdn-verification.apk" | awk '{print $1}')
           if [[ "$CDN_SHA256" != "$APK_SHA256" ]]; then
             echo "CDN content checksum mismatch; refusing to register release." >&2
