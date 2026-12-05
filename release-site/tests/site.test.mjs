@@ -59,3 +59,13 @@ test('the static host receives noindex headers for APK binaries', async () => {
   assert.match(headers, /\/\*\.apk[\s\S]*X-Robots-Tag: noindex, nofollow/);
   assert.match(headers, /X-Content-Type-Options: nosniff/);
 });
+
+
+test('rejects an unsafe or non-canonical indexing origin', () => {
+  const result = spawnSync(process.execPath, [buildScript, '--check'], {
+    cwd: siteRoot, encoding: 'utf8',
+    env: { ...process.env, SITE_URL: 'http://preview.example.test/path', SEO_INDEXING_ENABLED: 'true' },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /SITE_URL must be an HTTPS origin/);
+});
