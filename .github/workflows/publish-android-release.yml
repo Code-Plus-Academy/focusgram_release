@@ -1,20 +1,24 @@
-name: Verify and stage Android release
+name: Verify and publish Android GitHub Release
 
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft Android release tag (for example android-v1.2.3)
+        required: true
+        type: string
 
 permissions:
   contents: write
   pull-requests: write
 
 concurrency:
-  group: focusgram-android-release-${{ github.event.release.tag_name }}
+  group: focusgram-android-release-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
-  verify-upload-and-open-catalog-pr:
-    if: startsWith(github.event.release.tag_name, 'android-v')
+  verify-publish-and-open-catalog-pr:
+    if: startsWith(inputs.tag, 'android-v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,11 +40,20 @@ jobs:
       - name: Install Android build tools
         run: sdkmanager 'build-tools;35.0.0'
 
-      - name: Download the single APK attached to this private GitHub Release
+      - name: Validate draft release and download its single APK asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag must match android-v<major>.<minor>.<patch>[-prerelease]." >&2
+            exit 1
+          fi
+          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .id" | head -n 1)
+          if [[ -z "$RELEASE_ID" ]]; then echo "Draft release not found: $RELEASE_TAG" >&2; exit 1; fi
+          IS_DRAFT=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.draft')
+          if [[ "$IS_DRAFT" != 'true' ]]; then echo "Release must remain a draft until verification succeeds." >&2; exit 1; fi
           mkdir -p "$RUNNER_TEMP/focusgram-release"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'focusgram-*.apk' --dir "$RUNNER_TEMP/focusgram-release"
           mapfile -t APK_FILES < <(find "$RUNNER_TEMP/focusgram-release" -maxdepth 1 -type f -name '*.apk' -print)
@@ -49,10 +62,11 @@ jobs:
             exit 1
           fi
           echo "APK_PATH=${APK_FILES[0]}" >> "$GITHUB_ENV"
+          echo "RELEASE_ID=$RELEASE_ID" >> "$GITHUB_ENV"
 
-      - name: Verify app identity, version and production signature
+      - name: Verify package identity, version and production signature
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
           EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
         run: |
           set -euo pipefail
@@ -61,102 +75,63 @@ jobs:
             exit 1
           fi
           VERSION="${RELEASE_TAG#android-v}"
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Release tag must be android-v<major>.<minor>.<patch>[-prerelease]." >&2
-            exit 1
-          fi
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           PACKAGE_ID=$("$TOOLS/apkanalyzer" manifest application-id "$APK_PATH")
           VERSION_NAME=$("$TOOLS/apkanalyzer" manifest version-name "$APK_PATH")
           VERSION_CODE=$("$TOOLS/apkanalyzer" manifest version-code "$APK_PATH")
-          if [[ "$PACKAGE_ID" != "in.codeplusacademy.focusgram" ]]; then
-            echo "Unexpected package ID: $PACKAGE_ID" >&2
-            exit 1
-          fi
-          if [[ "$VERSION_NAME" != "$VERSION" ]]; then
-            echo "Release tag version $VERSION does not match APK versionName $VERSION_NAME" >&2
-            exit 1
-          fi
-          if [[ ! "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
-            echo "APK versionCode is not a positive integer: $VERSION_CODE" >&2
-            exit 1
-          fi
-          if [[ "$(basename "$APK_PATH")" != "focusgram-${VERSION}.apk" ]]; then
-            echo "APK asset must be named focusgram-${VERSION}.apk" >&2
-            exit 1
-          fi
+          if [[ "$PACKAGE_ID" != "in.codeplusacademy.focusgram" ]]; then echo "Unexpected package ID: $PACKAGE_ID" >&2; exit 1; fi
+          if [[ "$VERSION_NAME" != "$VERSION" ]]; then echo "Release version $VERSION does not match APK versionName $VERSION_NAME" >&2; exit 1; fi
+          if [[ ! "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then echo "APK versionCode is not a positive integer: $VERSION_CODE" >&2; exit 1; fi
+          if [[ "$(basename "$APK_PATH")" != "focusgram-${VERSION}.apk" ]]; then echo "APK asset must be named focusgram-${VERSION}.apk" >&2; exit 1; fi
           "$TOOLS/apksigner" verify --verbose --print-certs "$APK_PATH" > "$RUNNER_TEMP/apksigner-report.txt"
           ACTUAL_CERT=$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print $2; exit}' "$RUNNER_TEMP/apksigner-report.txt" | tr -d ':' | tr '[:upper:]' '[:lower:]')
           EXPECTED_CERT=$(echo "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')
-          if [[ -z "$ACTUAL_CERT" || "$ACTUAL_CERT" != "$EXPECTED_CERT" ]]; then
-            echo "APK signing certificate does not match the approved production certificate pin." >&2
-            exit 1
-          fi
+          if [[ -z "$ACTUAL_CERT" || "$ACTUAL_CERT" != "$EXPECTED_CERT" ]]; then echo "APK signing certificate does not match the approved production certificate pin." >&2; exit 1; fi
           APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
           APK_SIZE=$(stat -c '%s' "$APK_PATH")
-          if [[ "$APK_SIZE" -le 0 ]]; then
-            echo "APK file is empty." >&2
-            exit 1
-          fi
+          if [[ "$APK_SIZE" -le 0 ]]; then echo "APK file is empty." >&2; exit 1; fi
           {
             echo "APK_VERSION=$VERSION"
             echo "APK_BUILD_NUMBER=$VERSION_CODE"
             echo "APK_SIZE_BYTES=$APK_SIZE"
             echo "APK_SHA256=$APK_SHA256"
             echo "APK_SIGNING_CERT_SHA256=$ACTUAL_CERT"
+            echo "APK_FILE_NAME=focusgram-${VERSION}.apk"
           } >> "$GITHUB_ENV"
 
-      - name: Upload the immutable APK object to private R2 storage
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_BUCKET: focusgram-apk-releases
-        run: |
-          set -euo pipefail
-          for name in CLOUDFLARE_ACCOUNT_ID AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-            if [[ -z "${!name}" ]]; then echo "Missing required secret: $name" >&2; exit 1; fi
-          done
-          ENDPOINT="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          OBJECT_KEY="apps/android/${APK_VERSION}/focusgram-${APK_VERSION}.apk"
-          aws s3 cp "$APK_PATH" "s3://${R2_BUCKET}/${OBJECT_KEY}" \
-            --endpoint-url "$ENDPOINT" \
-            --region auto \
-            --content-type 'application/vnd.android.package-archive' \
-            --content-disposition "attachment; filename=focusgram-${APK_VERSION}.apk" \
-            --cache-control 'public, max-age=31536000, immutable' \
-            --no-progress
-          echo "APK_PUBLIC_URL=https://cdn.codeplusacademy.in/${OBJECT_KEY}" >> "$GITHUB_ENV"
-
-      - name: Verify the public CDN response and downloaded bytes
-        run: |
-          set -euo pipefail
-          curl --fail --silent --show-error --head "$APK_PUBLIC_URL" -o "$RUNNER_TEMP/cdn-headers.txt"
-          tr -d '\r' < "$RUNNER_TEMP/cdn-headers.txt" | grep -iq '^x-robots-tag: noindex, nofollow$'
-          tr -d '\r' < "$RUNNER_TEMP/cdn-headers.txt" | grep -iq '^content-type: application/vnd.android.package-archive'
-          curl --fail --location --silent --show-error "$APK_PUBLIC_URL" -o "$RUNNER_TEMP/cdn-verification.apk"
-          curl --fail --silent --show-error -H 'Range: bytes=0-127' -D "$RUNNER_TEMP/range-headers.txt" "$APK_PUBLIC_URL" -o "$RUNNER_TEMP/range-check.bin"
-          tr -d '\r' < "$RUNNER_TEMP/range-headers.txt" | grep -q '^HTTP/.* 206$'
-          test "$(stat -c '%s' "$RUNNER_TEMP/range-check.bin")" -eq 128
-          CDN_SHA256=$(sha256sum "$RUNNER_TEMP/cdn-verification.apk" | awk '{print $1}')
-          if [[ "$CDN_SHA256" != "$APK_SHA256" ]]; then
-            echo "CDN content checksum mismatch; refusing to register release." >&2
-            exit 1
-          fi
-
-      - name: Capture release notes and published timestamp
+      - name: Attach checksum and signing-certificate verification files
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-notes.md"
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json publishedAt --jq .publishedAt > "$RUNNER_TEMP/release-published-at.txt"
-          if [[ ! -s "$RUNNER_TEMP/release-notes.md" ]]; then echo "Release notes are required." >&2; exit 1; fi
-          echo "APK_RELEASE_NOTES_PATH=$RUNNER_TEMP/release-notes.md" >> "$GITHUB_ENV"
-          echo "APK_PUBLISHED_AT=$(cat "$RUNNER_TEMP/release-published-at.txt")" >> "$GITHUB_ENV"
+          set -euo pipefail
+          printf '%s  %s\n' "$APK_SHA256" "$APK_FILE_NAME" > "$RUNNER_TEMP/${APK_FILE_NAME}.sha256"
+          printf '%s\n' "$APK_SIGNING_CERT_SHA256" > "$RUNNER_TEMP/${APK_FILE_NAME}.signing-certificate-sha256.txt"
+          gh release upload "$RELEASE_TAG" \
+            "$RUNNER_TEMP/${APK_FILE_NAME}.sha256" \
+            "$RUNNER_TEMP/${APK_FILE_NAME}.signing-certificate-sha256.txt" \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
-      - name: Register release metadata and verify generated pages
+      - name: Capture release notes and publish only after verification
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-notes.md"
+          if [[ ! -s "$RUNNER_TEMP/release-notes.md" ]]; then echo "Release notes are required." >&2; exit 1; fi
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -F make_latest=true > "$RUNNER_TEMP/published-release.json"
+          PUBLISHED_AT=$(jq -r '.published_at' "$RUNNER_TEMP/published-release.json")
+          RELEASE_URL=$(jq -r '.html_url' "$RUNNER_TEMP/published-release.json")
+          DOWNLOAD_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$APK_FILE_NAME"
+          {
+            echo "APK_PUBLISHED_AT=$PUBLISHED_AT"
+            echo "APK_RELEASE_URL=$RELEASE_URL"
+            echo "APK_DOWNLOAD_URL=$DOWNLOAD_URL"
+            echo "APK_RELEASE_NOTES_PATH=$RUNNER_TEMP/release-notes.md"
+          } >> "$GITHUB_ENV"
+
+      - name: Register verified release metadata and validate generated pages
         working-directory: release-site
         env:
           APK_VERSION: ${{ env.APK_VERSION }}
@@ -164,7 +139,9 @@ jobs:
           APK_SIZE_BYTES: ${{ env.APK_SIZE_BYTES }}
           APK_SHA256: ${{ env.APK_SHA256 }}
           APK_SIGNING_CERT_SHA256: ${{ env.APK_SIGNING_CERT_SHA256 }}
-          APK_DOWNLOAD_BASE_URL: https://cdn.codeplusacademy.in
+          APK_RELEASE_TAG: ${{ inputs.tag }}
+          APK_RELEASE_URL: ${{ env.APK_RELEASE_URL }}
+          APK_DOWNLOAD_URL: ${{ env.APK_DOWNLOAD_URL }}
           APK_PUBLISHED_AT: ${{ env.APK_PUBLISHED_AT }}
           APK_RELEASE_NOTES_PATH: ${{ env.APK_RELEASE_NOTES_PATH }}
         run: |
@@ -172,27 +149,22 @@ jobs:
           npm test
           npm run check
 
-      - name: Open a reviewable catalogue pull request
+      - name: Open a reviewable version-catalogue pull request
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_VERSION: ${{ env.APK_VERSION }}
           RELEASE_SHA256: ${{ env.APK_SHA256 }}
+          RELEASE_URL: ${{ env.APK_RELEASE_URL }}
         run: |
           set -euo pipefail
           BRANCH="release/android-${RELEASE_VERSION}"
-          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
-            echo "Release metadata branch already exists: $BRANCH" >&2
-            exit 1
-          fi
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then echo "Release metadata branch already exists: $BRANCH" >&2; exit 1; fi
           git switch -c "$BRANCH"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add release-site/data/releases.json
-          git commit -m "release(android): publish FocusGram ${RELEASE_VERSION}"
+          git commit -m "release(android): publish FocusGram ${RELEASE_VERSION} metadata"
           git push origin "$BRANCH"
-          gh pr create \
-            --repo "$GITHUB_REPOSITORY" \
-            --base main \
-            --head "$BRANCH" \
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
             --title "release(android): publish FocusGram ${RELEASE_VERSION}" \
-            --body "## Verified Android release\n\n- Version: ${RELEASE_VERSION}\n- APK SHA-256: ${RELEASE_SHA256}\n- The APK package ID, version, signer certificate and downloaded CDN bytes were verified by the release workflow.\n- The public release page will be generated from the catalogue after this PR is reviewed and merged.\n\nPlease review the release notes and generated version page before merging."
+            --body "## Verified Android release\n\n- Version: ${RELEASE_VERSION}\n- GitHub Release: ${RELEASE_URL}\n- APK SHA-256: ${RELEASE_SHA256}\n- Package identity, versionName/versionCode and pinned production signing certificate were verified before the draft was published.\n- The version-specific SEO page will be generated after this catalogue PR is reviewed and merged.\n\nReview the release notes and metadata before merging."
