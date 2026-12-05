@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const catalogPath = path.join(root, 'data/releases.json');
-const required = ['APK_VERSION','APK_BUILD_NUMBER','APK_SIZE_BYTES','APK_SHA256','APK_SIGNING_CERT_SHA256','APK_DOWNLOAD_BASE_URL','APK_PUBLISHED_AT','APK_RELEASE_NOTES_PATH'];
+const required = ['APK_VERSION','APK_BUILD_NUMBER','APK_SIZE_BYTES','APK_SHA256','APK_SIGNING_CERT_SHA256','APK_RELEASE_TAG','APK_RELEASE_URL','APK_DOWNLOAD_URL','APK_PUBLISHED_AT','APK_RELEASE_NOTES_PATH'];
 for (const key of required) {
   if (!process.env[key]) throw new Error(`Missing required environment variable: ${key}`);
 }
@@ -28,10 +28,16 @@ if (!highlights.length) {
   if (summary.length < 12) throw new Error('Add at least one release-note bullet (or a meaningful summary paragraph)');
   highlights.push(summary.slice(0, 220));
 }
-const base = new URL(process.env.APK_DOWNLOAD_BASE_URL);
-if (base.protocol !== 'https:' || base.hostname !== 'cdn.codeplusacademy.in') throw new Error('APK_DOWNLOAD_BASE_URL must use the approved https://cdn.codeplusacademy.in host');
 const fileName = `focusgram-${version}.apk`;
-const downloadUrl = new URL(`/apps/android/${version}/${fileName}`, base).toString();
+const releaseTag = process.env.APK_RELEASE_TAG;
+const expectedTag = `android-v${version}`;
+if (releaseTag !== expectedTag) throw new Error(`APK_RELEASE_TAG must be ${expectedTag}`);
+const expectedReleaseUrl = `https://github.com/Code-Plus-Academy/focusgram_release/releases/tag/${releaseTag}`;
+const expectedDownloadUrl = `https://github.com/Code-Plus-Academy/focusgram_release/releases/download/${releaseTag}/${fileName}`;
+if (process.env.APK_RELEASE_URL !== expectedReleaseUrl) throw new Error('APK_RELEASE_URL does not match the official version tag');
+if (process.env.APK_DOWNLOAD_URL !== expectedDownloadUrl) throw new Error('APK_DOWNLOAD_URL does not match the official GitHub Release asset URL');
+const releaseUrl = expectedReleaseUrl;
+const downloadUrl = expectedDownloadUrl;
 const catalog = JSON.parse(await fs.readFile(catalogPath, 'utf8'));
 if (catalog.app.packageId !== 'in.codeplusacademy.focusgram') throw new Error('Release catalogue package ID does not match the audited Android app');
 if (catalog.releases.some(item => item.version === version)) throw new Error(`Release ${version} is already registered`);
@@ -42,6 +48,8 @@ const release = {
   channel: process.env.APK_CHANNEL || 'Stable',
   publishedAt: publishedAt.toISOString(),
   verifiedAt: new Date().toISOString(),
+  tag: releaseTag,
+  releaseUrl,
   fileName,
   downloadUrl,
   sizeBytes,
