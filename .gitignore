@@ -1,0 +1,4 @@
+release-site/dist/
+release-site/node_modules/
+.DS_Store
+*.log

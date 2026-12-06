@@ -1,0 +1,47 @@
+name: Deploy FocusGram release portal to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'release-site/**'
+      - '.github/workflows/release-site-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test release portal
+        working-directory: release-site
+        run: npm test && npm run check
+      - name: Build indexable static site for GitHub Pages
+        working-directory: release-site
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://code-plus-academy.github.io/focusgram_release' }}
+          SEO_INDEXING_ENABLED: 'true'
+        run: npm run build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: release-site/dist
+      - id: deployment
+        uses: actions/deploy-pages@v4

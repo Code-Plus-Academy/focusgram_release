@@ -1,0 +1,33 @@
+name: Release portal CI
+
+on:
+  pull_request:
+    paths:
+      - 'release-site/**'
+      - '.github/workflows/**'
+  push:
+    branches: [main]
+    paths:
+      - 'release-site/**'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test release site and catalogue
+        working-directory: release-site
+        run: npm test
+      - name: Build static site with GitHub Pages base-path SEO settings
+        working-directory: release-site
+        env:
+          SITE_URL: https://code-plus-academy.github.io/focusgram_release
+          SEO_INDEXING_ENABLED: 'true'
+        run: npm run build
